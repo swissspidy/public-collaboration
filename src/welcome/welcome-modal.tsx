@@ -94,7 +94,7 @@ export function WelcomeModal() {
 								),
 								data.sharedBy,
 								data.postTitle
-						  )
+							)
 						: sprintf(
 								/* translators: %s: Post title. */
 								__(
@@ -102,7 +102,7 @@ export function WelcomeModal() {
 									'public-collaboration'
 								),
 								data.postTitle
-						  ) }
+							) }
 				</Text>
 			</p>
 
