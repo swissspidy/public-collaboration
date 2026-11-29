@@ -150,6 +150,19 @@ jobs:
             - name: Start WordPress
               run: ./node_modules/.bin/wp-env start ${{ matrix.coverage && '--xdebug=coverage' || '' }}
 
+            # wp-env silently falls back to the latest release wherever it
+            # cannot use the configured core (its Playground runtime, for one),
+            # so a pinned row checks that it got what it asked for rather than
+            # passing against the wrong WordPress.
+            - name: Check WordPress version
+              if: ${{ matrix.wordpress != 'latest' }}
+              run: |
+                  ACTUAL=$(./node_modules/.bin/wp-env run tests-cli wp core version 2>/dev/null | tail -n 1 | tr -d '[:space:]')
+                  echo "Expected WordPress ${EXPECTED_WP_VERSION}, running ${ACTUAL}"
+                  test "${ACTUAL}" = "${EXPECTED_WP_VERSION}"
+              env:
+                  EXPECTED_WP_VERSION: ${{ matrix.wordpress }}
+
             - name: Create coverage output directory
               if: ${{ matrix.coverage }}
               run: mkdir -p artifacts
