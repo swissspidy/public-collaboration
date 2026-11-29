@@ -7,6 +7,6 @@
  */
 
 declare module '@wordpress/scripts/config/playwright.config' {
-	const config: import('@playwright/test').PlaywrightTestConfig;
+	const config: import( '@playwright/test' ).PlaywrightTestConfig;
 	export default config;
 }

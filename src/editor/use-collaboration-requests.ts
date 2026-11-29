@@ -266,7 +266,7 @@ export function useCollaborationRequests() {
 			? setInterval(
 					read,
 					isShowingDialog ? WATCHED_POLL_INTERVAL : POLL_INTERVAL
-			  )
+				)
 			: undefined;
 
 		return () => {
@@ -602,7 +602,7 @@ export function useCollaborationRequests() {
 									...item,
 									expires_at: extended.expires_at,
 									max_expires: extended.max_expires,
-							  }
+								}
 							: item
 					)
 				);

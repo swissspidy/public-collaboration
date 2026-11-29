@@ -16,7 +16,7 @@ permissions: {}
 
 jobs:
     e2e-tests:
-        name: E2E Tests (${{ matrix.multisite && 'multisite' || 'single site' }})
+        name: E2E Tests (WordPress ${{ matrix.wordpress }}, ${{ matrix.multisite && 'multisite' || 'single site' }})
         runs-on: ubuntu-latest
         # Bringing up WordPress and running the suite takes a few minutes; well
         # past that and something has hung rather than gone slowly.
@@ -27,8 +27,27 @@ jobs:
             matrix:
                 # Temporary accounts are network-wide on multisite and site-wide
                 # everywhere else, and the difference is invisible until the
-                # suite is run against both.
-                multisite: [false, true]
+                # suite is run against both. The next WordPress release gets a
+                # leg of its own while it is a release candidate. Fully
+                # enumerated rather than a cross-product, so that the coverage
+                # flag is unambiguous per row instead of relying on `include`
+                # merge rules.
+                include:
+                    - multisite: false
+                      wordpress: 'latest'
+                      coverage: true
+                    - multisite: true
+                      wordpress: 'latest'
+                      coverage: false
+                    - multisite: false
+                      wordpress: '7.2-RC3'
+                      coverage: false
+
+        env:
+            # See the same variable in ci.yml: the exact zip WordPress.org
+            # serves for the build, and nothing at all for `latest`, which
+            # leaves .wp-env.json's `"core": null` in charge.
+            WP_ENV_CORE: ${{ matrix.wordpress != 'latest' && format('https://wordpress.org/wordpress-{0}.zip', matrix.wordpress) || '' }}
 
         steps:
             - name: Checkout
@@ -56,13 +75,13 @@ jobs:
 
             # The coverage leg needs source maps, or what V8 reports back is
             # coverage of a bundle rather than of the TypeScript in this repo.
-            # The other leg builds the way a release does, so that the suite
-            # runs against production output at least once.
+            # The other legs build the way a release does, so that the suite
+            # runs against production output too.
             - name: Build plugin
               run: npm run build
               env:
-                  WP_DEVTOOL: ${{ matrix.multisite && '' || 'source-map' }}
-                  NODE_ENV: ${{ matrix.multisite && '' || 'development' }}
+                  WP_DEVTOOL: ${{ matrix.coverage && 'source-map' || '' }}
+                  NODE_ENV: ${{ matrix.coverage && 'development' || '' }}
 
             # `multisite` cannot be passed on the command line or through the
             # environment, so the committed configuration is copied into the
@@ -77,17 +96,30 @@ jobs:
             - name: Start WordPress
               run: npm run wp-env start
 
+            # wp-env silently falls back to the latest release wherever it
+            # cannot use the configured core (its Playground runtime, for one),
+            # so a pinned row checks that it got what it asked for rather than
+            # passing against the wrong WordPress.
+            - name: Check WordPress version
+              if: ${{ matrix.wordpress != 'latest' }}
+              run: |
+                  ACTUAL=$(./node_modules/.bin/wp-env run tests-cli wp core version 2>/dev/null | tail -n 1 | tr -d '[:space:]')
+                  echo "Expected WordPress ${EXPECTED_WP_VERSION}, running ${ACTUAL}"
+                  test "${ACTUAL}" = "${EXPECTED_WP_VERSION}"
+              env:
+                  EXPECTED_WP_VERSION: ${{ matrix.wordpress }}
+
             - name: Run tests
               run: npm run test:e2e
               env:
-                  # One upload per push is all codecov needs, and the two legs
-                  # run the same specs.
-                  COLLECT_COVERAGE: ${{ matrix.multisite && 'false' || 'true' }}
+                  # One upload per push is all codecov needs, and the legs run
+                  # the same specs.
+                  COLLECT_COVERAGE: ${{ matrix.coverage && 'true' || 'false' }}
                   WP_MULTISITE: ${{ matrix.multisite && 'true' || 'false' }}
 
             - name: Upload code coverage report
               uses: codecov/codecov-action@v7.1.1
-              if: ${{ !matrix.multisite }}
+              if: ${{ matrix.coverage }}
               with:
                   files: artifacts/e2e-coverage/coverage/codecov.json
                   flags: e2e
@@ -97,6 +129,6 @@ jobs:
               uses: actions/upload-artifact@v7
               if: always()
               with:
-                  name: failures-artifacts-${{ matrix.multisite && 'multisite' || 'single-site' }}
+                  name: failures-artifacts-${{ matrix.wordpress }}-${{ matrix.multisite && 'multisite' || 'single-site' }}
                   path: artifacts
                   if-no-files-found: ignore

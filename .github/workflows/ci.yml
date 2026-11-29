@@ -68,19 +68,57 @@ jobs:
             - run: composer phpstan
 
     test:
-        name: Unit tests (PHP ${{ matrix.php }})
+        name: Unit tests (WordPress ${{ matrix.wordpress }}, PHP ${{ matrix.php }})
         runs-on: ubuntu-latest
         timeout-minutes: 25
 
         strategy:
             fail-fast: false
             matrix:
-                # Every version between the floor the plugin claims and the
-                # newest there is. Only PHP varies here: .wp-env.json leaves
-                # WordPress at whatever the latest release is.
-                php: ['8.0', '8.1', '8.2', '8.3', '8.4', '8.5']
+                # Every PHP version between the floor the plugin claims and the
+                # newest there is, the oldest on the oldest WordPress it claims
+                # to support, plus the next WordPress release while it is still
+                # a release candidate. Fully enumerated rather than a
+                # cross-product, so that the coverage flag is unambiguous per row
+                # instead of relying on `include` merge rules.
+                include:
+                    - php: '8.0'
+                      wordpress: '7.1'
+                      coverage: false
+                    - php: '8.1'
+                      wordpress: 'latest'
+                      coverage: false
+                    - php: '8.2'
+                      wordpress: 'latest'
+                      coverage: false
+                    - php: '8.3'
+                      wordpress: 'latest'
+                      coverage: false
+                    - php: '8.4'
+                      wordpress: 'latest'
+                      coverage: false
+                    # Coverage only on one leg — Xdebug roughly doubles the run,
+                    # and one upload per push is all codecov needs. The newest
+                    # PHP is the fastest, which is some of that back.
+                    - php: '8.5'
+                      wordpress: 'latest'
+                      coverage: true
+                    - php: '8.5'
+                      wordpress: '7.2-RC3'
+                      coverage: false
 
         env:
+            # Fetched from the exact zip WordPress.org serves for each build,
+            # rather than the git mirror's branch: a branch tracks whatever
+            # unreleased commits have landed since, not the released version a
+            # real site would actually run — and an RC has no branch on the
+            # mirror at all. Empty for `latest`, which leaves .wp-env.json's
+            # `"core": null`, the latest release, in charge.
+            WP_ENV_CORE: ${{ matrix.wordpress != 'latest' && format('https://wordpress.org/wordpress-{0}.zip', matrix.wordpress) || '' }}
+            # PHPUnit runs inside the tests-cli container, not on the runner —
+            # setup-php's `matrix.php` only affects the host, so the container
+            # needs its own PHP version pinned or every leg would silently run
+            # whatever PHP wp-env's image defaults to.
             WP_ENV_PHP_VERSION: ${{ matrix.php }}
 
         steps:
@@ -109,14 +147,24 @@ jobs:
             - name: Install PHP dependencies
               uses: ramsey/composer-install@v4
 
-            # Coverage only on one leg — Xdebug roughly doubles the run, and one
-            # upload per push is all codecov needs. The newest PHP is the
-            # fastest, which is some of that back.
             - name: Start WordPress
-              run: ./node_modules/.bin/wp-env start ${{ matrix.php == '8.5' && '--xdebug=coverage' || '' }}
+              run: ./node_modules/.bin/wp-env start ${{ matrix.coverage && '--xdebug=coverage' || '' }}
+
+            # wp-env silently falls back to the latest release wherever it
+            # cannot use the configured core (its Playground runtime, for one),
+            # so a pinned row checks that it got what it asked for rather than
+            # passing against the wrong WordPress.
+            - name: Check WordPress version
+              if: ${{ matrix.wordpress != 'latest' }}
+              run: |
+                  ACTUAL=$(./node_modules/.bin/wp-env run tests-cli wp core version 2>/dev/null | tail -n 1 | tr -d '[:space:]')
+                  echo "Expected WordPress ${EXPECTED_WP_VERSION}, running ${ACTUAL}"
+                  test "${ACTUAL}" = "${EXPECTED_WP_VERSION}"
+              env:
+                  EXPECTED_WP_VERSION: ${{ matrix.wordpress }}
 
             - name: Create coverage output directory
-              if: ${{ matrix.php == '8.5' }}
+              if: ${{ matrix.coverage }}
               run: mkdir -p artifacts
 
             # Run wp-env directly: `npm run` swallows `--env-cwd` as an npm config
@@ -127,11 +175,11 @@ jobs:
                   ./node_modules/.bin/wp-env run tests-cli
                   --env-cwd=wp-content/plugins/public-collaboration
                   vendor/bin/phpunit
-                  ${{ matrix.php == '8.5' && '--coverage-clover artifacts/coverage.xml' || '' }}
+                  ${{ matrix.coverage && '--coverage-clover artifacts/coverage.xml' || '' }}
 
             - name: Upload code coverage report
               uses: codecov/codecov-action@v7.1.1
-              if: ${{ matrix.php == '8.5' }}
+              if: ${{ matrix.coverage }}
               with:
                   files: artifacts/coverage.xml
                   flags: unit
